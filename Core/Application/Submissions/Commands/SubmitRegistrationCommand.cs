@@ -8,12 +8,13 @@ using Trailblazers.Backend.Core.Domain.Entities;
 using Trailblazers.Backend.Core.Domain.Repositories;
 using Trailblazers.Backend.Core.Application.Interfaces;
 using Trailblazers.Backend.Core.Application.Common.Commands;
+using Trailblazers.Backend.Core.Application.Common.Helpers;
 
 namespace Trailblazers.Backend.Core.Application.Submissions.Commands
 {
     public record SubmitRegistrationCommand(
         string Name,
-        string Email,
+        string? Email,
         string PhoneNumber,
         string TargetExam,
         string? GuardianName = null,
@@ -97,11 +98,15 @@ namespace Trailblazers.Backend.Core.Application.Submissions.Commands
                 AccountCreated = false
             });
 
+            var finalEmail = !string.IsNullOrWhiteSpace(command.Email)
+                ? command.Email.Trim().ToLowerInvariant()
+                : PhoneHelper.GetSyntheticEmail(command.PhoneNumber);
+
             var submission = new Submission
             {
                 Type = SubmissionType.Registration,
                 Name = command.Name.Trim(),
-                Email = command.Email.Trim().ToLowerInvariant(),
+                Email = finalEmail,
                 Metadata = metadataJson,
                 CreatedAt = DateTimeOffset.UtcNow
             };
@@ -109,17 +114,20 @@ namespace Trailblazers.Backend.Core.Application.Submissions.Commands
             await repository.AddAsync(submission, cancellationToken);
             await repository.SaveChangesAsync(cancellationToken);
 
-            // 1. Send confirmation email to the student
-            var studentBody = $"Dear {submission.Name},\n\n" +
-                       $"Thank you for submitting your registration for the {command.TargetExam} preparation program with Trailblazers Academy!\n" +
-                       $"We have received your application. Our admissions team will review your information and follow up with you and your parent/guardian shortly.\n\n" +
-                       $"Best regards,\n" +
-                       $"Trailblazers Academy Admissions Team";
+            // 1. Send confirmation email to the student if real email exists
+            if (!PhoneHelper.IsSyntheticEmail(submission.Email))
+            {
+                var studentBody = $"Dear {submission.Name},\n\n" +
+                           $"Thank you for submitting your registration for the {command.TargetExam} preparation program with Trailblazers Academy!\n" +
+                           $"We have received your application. Our admissions team will review your information and follow up with you and your parent/guardian shortly.\n\n" +
+                           $"Best regards,\n" +
+                           $"Trailblazers Academy Admissions Team";
 
-            await taskQueue.QueueBackgroundWorkItemAsync(new SendEmailCommand(
-                submission.Email,
-                $"Welcome to Trailblazers Academy - {command.TargetExam} Registration Received",
-                studentBody));
+                await taskQueue.QueueBackgroundWorkItemAsync(new SendEmailCommand(
+                    submission.Email,
+                    $"Welcome to Trailblazers Academy - {command.TargetExam} Registration Received",
+                    studentBody));
+            }
 
             // 2. Notify all Administrators so they can follow up
             try
@@ -129,7 +137,7 @@ namespace Trailblazers.Backend.Core.Application.Submissions.Commands
 
                 var adminAlertHtml = templateService.RenderAdminNewRegistrationAlertEmail(
                     studentName: submission.Name,
-                    studentEmail: submission.Email,
+                    studentEmail: PhoneHelper.IsSyntheticEmail(submission.Email) ? $"None (Phone: {command.PhoneNumber})" : submission.Email,
                     studentPhone: command.PhoneNumber,
                     targetExam: command.TargetExam,
                     guardianName: command.GuardianName,
@@ -196,14 +204,11 @@ namespace Trailblazers.Backend.Core.Application.Submissions.Commands
             if (string.IsNullOrWhiteSpace(command.Name))
                 throw new ArgumentException("Name is required.", nameof(command.Name));
 
-            if (string.IsNullOrWhiteSpace(command.Email))
-                throw new ArgumentException("Email is required.", nameof(command.Email));
-
-            if (!IsValidEmail(command.Email))
-                throw new ArgumentException("Email format is invalid.", nameof(command.Email));
-
             if (string.IsNullOrWhiteSpace(command.PhoneNumber))
                 throw new ArgumentException("Phone number is required.", nameof(command.PhoneNumber));
+
+            if (!string.IsNullOrWhiteSpace(command.Email) && !IsValidEmail(command.Email))
+                throw new ArgumentException("Email format is invalid.", nameof(command.Email));
 
             if (string.IsNullOrWhiteSpace(command.TargetExam))
                 throw new ArgumentException("Target exam is required.", nameof(command.TargetExam));

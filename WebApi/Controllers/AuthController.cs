@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using System.Text;
 using Trailblazers.Backend.Core.Application.Common.Commands;
+using Trailblazers.Backend.Core.Application.Common.Helpers;
 using Trailblazers.Backend.Core.Application.Interfaces;
 using Trailblazers.Backend.Core.Domain.Entities;
 using Trailblazers.Backend.Infrastructure.Persistence;
@@ -24,24 +25,54 @@ namespace Trailblazers.Backend.WebApi.Controllers
         [HttpPost("register")]
         public async Task<IActionResult> Register([FromBody] RegisterRequestDto request)
         {
-            if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
+            if (string.IsNullOrWhiteSpace(request.Password))
             {
-                return BadRequest(new { error = "Email and password are required." });
+                return BadRequest(new { error = "Password is required." });
             }
 
-            var existingUser = await userManager.FindByEmailAsync(request.Email.Trim().ToLowerInvariant());
-            if (existingUser != null)
+            var rawEmail = request.Email?.Trim();
+            var rawPhone = request.PhoneNumber?.Trim();
+
+            if (string.IsNullOrWhiteSpace(rawEmail) && string.IsNullOrWhiteSpace(rawPhone))
             {
-                return BadRequest(new { error = "An account with this email address already exists." });
+                return BadRequest(new { error = "Either an email address or a phone number is required." });
+            }
+
+            string finalEmail;
+            string? normalizedPhone = null;
+
+            if (!string.IsNullOrWhiteSpace(rawPhone))
+            {
+                normalizedPhone = PhoneHelper.Normalize(rawPhone);
+            }
+
+            if (!string.IsNullOrWhiteSpace(rawEmail))
+            {
+                finalEmail = rawEmail.ToLowerInvariant();
+                var existingUser = await userManager.FindByEmailAsync(finalEmail);
+                if (existingUser != null)
+                {
+                    return BadRequest(new { error = "An account with this email address already exists." });
+                }
+            }
+            else
+            {
+                finalEmail = PhoneHelper.GetSyntheticEmail(normalizedPhone);
+                var existingUser = await dbContext.Users.FirstOrDefaultAsync(u => u.Email == finalEmail || (normalizedPhone != null && u.PhoneNumber == normalizedPhone));
+                if (existingUser != null)
+                {
+                    return BadRequest(new { error = "An account with this phone number already exists." });
+                }
             }
 
             var user = new ApplicationUser
             {
-                UserName = request.Email.Trim().ToLowerInvariant(),
-                Email = request.Email.Trim().ToLowerInvariant(),
+                UserName = finalEmail,
+                Email = finalEmail,
                 FullName = string.IsNullOrWhiteSpace(request.FullName) ? "Student" : request.FullName.Trim(),
-                PhoneNumber = request.PhoneNumber?.Trim(),
+                PhoneNumber = normalizedPhone ?? rawPhone,
                 IsActive = true,
+                EmailConfirmed = true,
                 CreatedAt = DateTimeOffset.UtcNow
             };
 
@@ -64,7 +95,7 @@ namespace Trailblazers.Backend.WebApi.Controllers
 
             AppendAuthCookies(token, refreshToken.Token);
 
-            logger.LogInformation("New student registered: {Email}", user.Email);
+            logger.LogInformation("New student registered: {Email} (Phone: {Phone})", user.Email, user.PhoneNumber);
 
             return Created(string.Empty, new AuthResponseDto
             {
@@ -78,7 +109,9 @@ namespace Trailblazers.Backend.WebApi.Controllers
                     Role = ResolveUserRole(roles),
                     IsActive = user.IsActive,
                     DisabledReason = user.DisabledReason,
-                    ProfilePictureUrl = user.ProfilePictureUrl
+                    ProfilePictureUrl = user.ProfilePictureUrl,
+                    PhoneNumber = user.PhoneNumber,
+                    IsPhoneAccount = PhoneHelper.IsSyntheticEmail(user.Email)
                 }
             });
         }
@@ -86,21 +119,39 @@ namespace Trailblazers.Backend.WebApi.Controllers
         [HttpPost("login")]
         public async Task<IActionResult> Login([FromBody] LoginRequestDto request)
         {
-            if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
+            var identifier = request.GetEffectiveIdentifier();
+            if (string.IsNullOrWhiteSpace(identifier) || string.IsNullOrWhiteSpace(request.Password))
             {
-                return BadRequest(new { error = "Email and password are required." });
+                return BadRequest(new { error = "Email or phone number and password are required." });
             }
 
-            var user = await userManager.FindByEmailAsync(request.Email.Trim().ToLowerInvariant());
+            ApplicationUser? user = null;
+            if (PhoneHelper.IsPhoneNumber(identifier))
+            {
+                var normalizedPhone = PhoneHelper.Normalize(identifier);
+                var syntheticEmail = PhoneHelper.GetSyntheticEmail(normalizedPhone);
+
+                user = await dbContext.Users.FirstOrDefaultAsync(u =>
+                    u.PhoneNumber == normalizedPhone ||
+                    u.PhoneNumber == identifier ||
+                    u.UserName == normalizedPhone ||
+                    u.UserName == syntheticEmail ||
+                    u.Email == syntheticEmail);
+            }
+            else
+            {
+                user = await userManager.FindByEmailAsync(identifier.ToLowerInvariant());
+            }
+
             if (user == null)
             {
-                return Unauthorized(new { error = "Invalid email or password." });
+                return Unauthorized(new { error = "Invalid email, phone number, or password." });
             }
 
             var passwordValid = await userManager.CheckPasswordAsync(user, request.Password);
             if (!passwordValid)
             {
-                return Unauthorized(new { error = "Invalid email or password." });
+                return Unauthorized(new { error = "Invalid email, phone number, or password." });
             }
 
             var roles = await userManager.GetRolesAsync(user);
@@ -126,7 +177,9 @@ namespace Trailblazers.Backend.WebApi.Controllers
                     Role = ResolveUserRole(roles),
                     IsActive = user.IsActive,
                     DisabledReason = user.DisabledReason,
-                    ProfilePictureUrl = user.ProfilePictureUrl
+                    ProfilePictureUrl = user.ProfilePictureUrl,
+                    PhoneNumber = user.PhoneNumber,
+                    IsPhoneAccount = PhoneHelper.IsSyntheticEmail(user.Email)
                 }
             });
         }
@@ -173,7 +226,9 @@ namespace Trailblazers.Backend.WebApi.Controllers
                     Role = ResolveUserRole(roles),
                     IsActive = user.IsActive,
                     DisabledReason = user.DisabledReason,
-                    ProfilePictureUrl = user.ProfilePictureUrl
+                    ProfilePictureUrl = user.ProfilePictureUrl,
+                    PhoneNumber = user.PhoneNumber,
+                    IsPhoneAccount = PhoneHelper.IsSyntheticEmail(user.Email)
                 }
             });
         }
@@ -245,15 +300,21 @@ namespace Trailblazers.Backend.WebApi.Controllers
         public async Task<IActionResult> GetCurrentUser([FromHeader(Name = "Authorization")] string? authHeader)
         {
             var emailClaim = User.FindFirstValue(ClaimTypes.Email) ?? User.FindFirstValue("email");
-            if (string.IsNullOrWhiteSpace(emailClaim))
+            var subClaim = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+
+            ApplicationUser? user = null;
+            if (Guid.TryParse(subClaim, out var userId))
             {
-                return Unauthorized(new { error = "Not authenticated." });
+                user = await userManager.FindByIdAsync(userId.ToString());
+            }
+            else if (!string.IsNullOrWhiteSpace(emailClaim))
+            {
+                user = await userManager.FindByEmailAsync(emailClaim);
             }
 
-            var user = await userManager.FindByEmailAsync(emailClaim);
             if (user == null)
             {
-                return NotFound(new { error = "User not found." });
+                return Unauthorized(new { error = "Not authenticated." });
             }
 
             var roles = await userManager.GetRolesAsync(user);
@@ -266,7 +327,9 @@ namespace Trailblazers.Backend.WebApi.Controllers
                 Role = ResolveUserRole(roles),
                 IsActive = user.IsActive,
                 DisabledReason = user.DisabledReason,
-                ProfilePictureUrl = user.ProfilePictureUrl
+                ProfilePictureUrl = user.ProfilePictureUrl,
+                PhoneNumber = user.PhoneNumber,
+                IsPhoneAccount = PhoneHelper.IsSyntheticEmail(user.Email)
             });
         }
 
@@ -427,15 +490,19 @@ namespace Trailblazers.Backend.WebApi.Controllers
     public class RegisterRequestDto
     {
         public string FullName { get; set; } = string.Empty;
-        public string Email { get; set; } = string.Empty;
+        public string? Email { get; set; }
         public string Password { get; set; } = string.Empty;
         public string? PhoneNumber { get; set; }
     }
 
     public class LoginRequestDto
     {
-        public string Email { get; set; } = string.Empty;
+        public string? Email { get; set; }
+        public string? Identifier { get; set; }
         public string Password { get; set; } = string.Empty;
+
+        public string GetEffectiveIdentifier() =>
+            !string.IsNullOrWhiteSpace(Identifier) ? Identifier.Trim() : (Email?.Trim() ?? string.Empty);
     }
 
     public class RefreshTokenRequestDto
@@ -459,5 +526,7 @@ namespace Trailblazers.Backend.WebApi.Controllers
         public bool IsActive { get; set; }
         public string? DisabledReason { get; set; }
         public string? ProfilePictureUrl { get; set; }
+        public string? PhoneNumber { get; set; }
+        public bool IsPhoneAccount { get; set; }
     }
 }

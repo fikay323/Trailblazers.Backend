@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Trailblazers.Backend.Core.Application.Common.Helpers;
 using Trailblazers.Backend.Core.Application.Interfaces;
 using Trailblazers.Backend.Core.Domain.Entities;
 using Trailblazers.Backend.Infrastructure.Persistence;
@@ -287,6 +288,7 @@ namespace Trailblazers.Backend.WebApi.Controllers
                     FullName = s.FullName,
                     Email = s.Email ?? string.Empty,
                     PhoneNumber = s.PhoneNumber,
+                    IsPhoneAccount = PhoneHelper.IsSyntheticEmail(s.Email),
                     IsActive = s.IsActive,
                     Status = status,
                     IsActivated = isActivated,
@@ -532,6 +534,7 @@ namespace Trailblazers.Backend.WebApi.Controllers
         public string FullName { get; set; } = string.Empty;
         public string Email { get; set; } = string.Empty;
         public string? PhoneNumber { get; set; }
+        public bool IsPhoneAccount { get; set; }
         public bool IsActive { get; set; }
         public string Status { get; set; } = "Active"; // "Active", "Pending Activation", "Suspended"
         public bool IsActivated { get; set; }

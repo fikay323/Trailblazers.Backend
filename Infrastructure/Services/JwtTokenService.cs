@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.IdentityModel.Tokens;
+using Trailblazers.Backend.Core.Application.Common.Helpers;
 using Trailblazers.Backend.Core.Application.Interfaces;
 using Trailblazers.Backend.Core.Domain.Entities;
 
@@ -32,6 +33,16 @@ namespace Trailblazers.Backend.Infrastructure.Services
                 new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
                 new("is_active", user.IsActive.ToString().ToLowerInvariant())
             };
+
+            if (!string.IsNullOrWhiteSpace(user.PhoneNumber))
+            {
+                claims.Add(new Claim("phone_number", user.PhoneNumber));
+            }
+
+            if (PhoneHelper.IsSyntheticEmail(user.Email))
+            {
+                claims.Add(new Claim("is_phone_account", "true"));
+            }
 
             foreach (var role in roles)
             {

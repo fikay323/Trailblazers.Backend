@@ -11,7 +11,7 @@ namespace Trailblazers.Backend.Core.Application.Interfaces
             CancellationToken cancellationToken = default);
 
         Task<StaffInvitationDto> InviteStudentAsync(
-            string email,
+            string? email,
             string fullName,
             string targetExam,
             Guid invitedByUserId,

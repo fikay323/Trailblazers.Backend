@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Trailblazers.Backend.Core.Application.Common.Helpers;
 using Trailblazers.Backend.Core.Application.Features.Staff.Dtos;
 using Trailblazers.Backend.Core.Application.Interfaces;
 using Trailblazers.Backend.Core.Domain.Entities;
@@ -131,7 +132,7 @@ namespace Trailblazers.Backend.Infrastructure.Services
         }
 
         public async Task<StaffInvitationDto> InviteStudentAsync(
-            string email,
+            string? email,
             string fullName,
             string targetExam,
             Guid invitedByUserId,
@@ -139,7 +140,16 @@ namespace Trailblazers.Backend.Infrastructure.Services
             string? phoneNumber = null,
             CancellationToken cancellationToken = default)
         {
-            var cleanEmail = email.Trim().ToLowerInvariant();
+            var cleanPhone = !string.IsNullOrWhiteSpace(phoneNumber) ? PhoneHelper.Normalize(phoneNumber) : null;
+            var cleanEmail = !string.IsNullOrWhiteSpace(email)
+                ? email.Trim().ToLowerInvariant()
+                : (cleanPhone != null ? PhoneHelper.GetSyntheticEmail(cleanPhone) : string.Empty);
+
+            if (string.IsNullOrWhiteSpace(cleanEmail))
+            {
+                throw new ArgumentException("Either an email address or a valid phone number is required.");
+            }
+
             var cleanName = string.IsNullOrWhiteSpace(fullName) ? "Student" : fullName.Trim();
             var cleanExam = string.IsNullOrWhiteSpace(targetExam) ? "JAMB / WAEC" : targetExam.Trim();
 
@@ -150,13 +160,13 @@ namespace Trailblazers.Backend.Infrastructure.Services
                 var existingRoles = await userManager.GetRolesAsync(existingUser);
                 if (existingRoles.Contains("Student"))
                 {
-                    throw new InvalidOperationException($"A student account with email '{cleanEmail}' already exists.");
+                    throw new InvalidOperationException($"A student account with identifier '{cleanEmail}' already exists.");
                 }
 
                 await userManager.AddToRoleAsync(existingUser, "Student");
-                if (!string.IsNullOrWhiteSpace(phoneNumber) && string.IsNullOrWhiteSpace(existingUser.PhoneNumber))
+                if (!string.IsNullOrWhiteSpace(cleanPhone) && string.IsNullOrWhiteSpace(existingUser.PhoneNumber))
                 {
-                    existingUser.PhoneNumber = phoneNumber;
+                    existingUser.PhoneNumber = cleanPhone;
                     await userManager.UpdateAsync(existingUser);
                 }
             }
@@ -168,8 +178,8 @@ namespace Trailblazers.Backend.Infrastructure.Services
                     UserName = cleanEmail,
                     Email = cleanEmail,
                     FullName = cleanName,
-                    PhoneNumber = phoneNumber,
-                    EmailConfirmed = false,
+                    PhoneNumber = cleanPhone ?? phoneNumber,
+                    EmailConfirmed = PhoneHelper.IsSyntheticEmail(cleanEmail),
                     IsActive = true,
                     CreatedAt = DateTimeOffset.UtcNow
                 };
@@ -226,33 +236,43 @@ namespace Trailblazers.Backend.Infrastructure.Services
             bool emailSent = false;
             string? emailStatusMessage = null;
 
-            try
-            {
-                var emailHtml = templateService.RenderStudentAccountActivationEmail(
-                    studentName: cleanName,
-                    targetExam: cleanExam,
-                    activationUrl: inviteUrl);
-
-                await mailService.SendEmailAsync(
-                    to: cleanEmail,
-                    subject: $"Activate Your Trailblazers Academy Student Account ({cleanExam})",
-                    body: emailHtml,
-                    isHtml: true);
-
-                emailSent = true;
-                emailStatusMessage = $"Student activation email successfully sent to {cleanEmail}.";
-                invitation.EmailDeliveryStatus = "Sent";
-                invitation.EmailDeliveryError = null;
-                logger.LogInformation("Student account activation email successfully dispatched to {Email}", cleanEmail);
-            }
-            catch (Exception ex)
+            if (PhoneHelper.IsSyntheticEmail(cleanEmail))
             {
                 emailSent = false;
-                var reason = ex is TimeoutException ? "Connection timed out (outbound SMTP ports may be blocked on Render)" : ex.Message;
-                emailStatusMessage = $"Email delivery failed: {reason}. You can copy and share the activation link directly.";
-                invitation.EmailDeliveryStatus = "Failed";
-                invitation.EmailDeliveryError = reason;
-                logger.LogWarning(ex, "Could not send student activation email to {Email}: {Reason}", cleanEmail, reason);
+                emailStatusMessage = "Student account created for phone number. Share invitation or login credentials with the student directly.";
+                invitation.EmailDeliveryStatus = "Skipped (Phone Account)";
+                invitation.EmailDeliveryError = null;
+            }
+            else
+            {
+                try
+                {
+                    var emailHtml = templateService.RenderStudentAccountActivationEmail(
+                        studentName: cleanName,
+                        targetExam: cleanExam,
+                        activationUrl: inviteUrl);
+
+                    await mailService.SendEmailAsync(
+                        to: cleanEmail,
+                        subject: $"Activate Your Trailblazers Academy Student Account ({cleanExam})",
+                        body: emailHtml,
+                        isHtml: true);
+
+                    emailSent = true;
+                    emailStatusMessage = $"Student activation email successfully sent to {cleanEmail}.";
+                    invitation.EmailDeliveryStatus = "Sent";
+                    invitation.EmailDeliveryError = null;
+                    logger.LogInformation("Student account activation email successfully dispatched to {Email}", cleanEmail);
+                }
+                catch (Exception ex)
+                {
+                    emailSent = false;
+                    var reason = ex is TimeoutException ? "Connection timed out (outbound SMTP ports may be blocked on Render)" : ex.Message;
+                    emailStatusMessage = $"Email delivery failed: {reason}. You can copy and share the activation link directly.";
+                    invitation.EmailDeliveryStatus = "Failed";
+                    invitation.EmailDeliveryError = reason;
+                    logger.LogWarning(ex, "Could not send student activation email to {Email}: {Reason}", cleanEmail, reason);
+                }
             }
 
             // Save status update
@@ -284,7 +304,10 @@ namespace Trailblazers.Backend.Infrastructure.Services
                 return new ValidateInvitationResponseDto { IsValid = false, ErrorMessage = "Invalid invitation link." };
             }
 
-            var cleanEmail = email.Trim().ToLowerInvariant();
+            var cleanEmail = PhoneHelper.IsPhoneNumber(email)
+                ? PhoneHelper.GetSyntheticEmail(PhoneHelper.Normalize(email))
+                : email.Trim().ToLowerInvariant();
+
             var tokenHash = HashToken(token.Trim());
 
             var invitation = await dbContext.StaffInvitations
@@ -329,7 +352,10 @@ namespace Trailblazers.Backend.Infrastructure.Services
                 return (false, validation.ErrorMessage, null);
             }
 
-            var cleanEmail = request.Email.Trim().ToLowerInvariant();
+            var cleanEmail = PhoneHelper.IsPhoneNumber(request.Email)
+                ? PhoneHelper.GetSyntheticEmail(PhoneHelper.Normalize(request.Email))
+                : request.Email.Trim().ToLowerInvariant();
+
             var tokenHash = HashToken(request.Token.Trim());
 
             var invitation = await dbContext.StaffInvitations
