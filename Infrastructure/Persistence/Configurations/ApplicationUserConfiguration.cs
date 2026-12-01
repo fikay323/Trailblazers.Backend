@@ -33,6 +33,11 @@ namespace Trailblazers.Backend.Infrastructure.Persistence.Configurations
 			builder.Property(u => u.CreatedAt)
 				.IsRequired()
 				.HasColumnName("created_at");
+
+			builder.HasIndex(u => u.PhoneNumber)
+				.IsUnique()
+				.HasDatabaseName("IX_AspNetUsers_PhoneNumber")
+				.HasFilter("\"PhoneNumber\" IS NOT NULL");
 		}
 	}
 }

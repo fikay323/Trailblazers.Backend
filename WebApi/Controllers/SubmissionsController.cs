@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Trailblazers.Backend.Core.Application.Common.Helpers;
 using Trailblazers.Backend.Core.Application.Interfaces;
 using Trailblazers.Backend.Core.Domain.Entities;
 using Trailblazers.Backend.Core.Domain.Repositories;
@@ -61,6 +62,14 @@ namespace Trailblazers.Backend.WebApi.Controllers
             {
                 return BadRequest(new { error = ex.Message });
             }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { error = ex.Message });
+            }
+            catch (DbUpdateException ex) when (DbExceptionHelper.IsPhoneNumberUniqueViolation(ex))
+            {
+                return Conflict(new { error = "An account with this phone number already exists." });
+            }
             catch (Exception ex)
             {
                 return StatusCode(500, new
@@ -86,6 +95,14 @@ namespace Trailblazers.Backend.WebApi.Controllers
             catch (ArgumentException ex)
             {
                 return BadRequest(new { error = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { error = ex.Message });
+            }
+            catch (DbUpdateException ex) when (DbExceptionHelper.IsPhoneNumberUniqueViolation(ex))
+            {
+                return Conflict(new { error = "An account with this phone number already exists." });
             }
             catch (Exception ex)
             {
@@ -251,7 +268,15 @@ namespace Trailblazers.Backend.WebApi.Controllers
             }
             catch (InvalidOperationException ex)
             {
-                return BadRequest(new { error = ex.Message });
+                return Conflict(new { error = ex.Message });
+            }
+            catch (DbUpdateException ex) when (DbExceptionHelper.IsPhoneNumberUniqueViolation(ex))
+            {
+                return Conflict(new { error = "A student account with this phone number already exists." });
+            }
+            catch (DbUpdateException ex) when (DbExceptionHelper.IsUniqueConstraintViolation(ex, out _))
+            {
+                return Conflict(new { error = "A student account with this email or phone number already exists." });
             }
             catch (Exception ex)
             {

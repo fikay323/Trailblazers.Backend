@@ -325,6 +325,56 @@ using (var scope = app.Services.CreateScope())
             app.Logger.LogWarning(userColEx, "AspNetUsers profile picture columns verification notice");
         }
 
+        // Dedicated fail-safe: Normalize existing phone numbers and enforce filtered unique index on AspNetUsers.PhoneNumber
+        try
+        {
+            context.Database.ExecuteSqlRaw(@"
+                UPDATE ""AspNetUsers""
+                SET ""PhoneNumber"" = NULL
+                WHERE ""PhoneNumber"" IS NOT NULL AND TRIM(""PhoneNumber"") = '';
+
+                UPDATE ""AspNetUsers""
+                SET ""PhoneNumber"" = CASE
+                    WHEN LENGTH(REGEXP_REPLACE(""PhoneNumber"", '[^0-9]', '', 'g')) = 13
+                         AND LEFT(REGEXP_REPLACE(""PhoneNumber"", '[^0-9]', '', 'g'), 3) = '234'
+                        THEN '0' || SUBSTRING(REGEXP_REPLACE(""PhoneNumber"", '[^0-9]', '', 'g') FROM 4)
+                    WHEN LENGTH(REGEXP_REPLACE(""PhoneNumber"", '[^0-9]', '', 'g')) = 10
+                         AND LEFT(REGEXP_REPLACE(""PhoneNumber"", '[^0-9]', '', 'g'), 1) <> '0'
+                        THEN '0' || REGEXP_REPLACE(""PhoneNumber"", '[^0-9]', '', 'g')
+                    WHEN REGEXP_REPLACE(""PhoneNumber"", '[^0-9]', '', 'g') = ''
+                        THEN NULL
+                    ELSE REGEXP_REPLACE(""PhoneNumber"", '[^0-9]', '', 'g')
+                END
+                WHERE ""PhoneNumber"" IS NOT NULL;
+
+                WITH ranked_phones AS (
+                    SELECT ""Id"",
+                           ROW_NUMBER() OVER (
+                               PARTITION BY ""PhoneNumber""
+                               ORDER BY
+                                   CASE WHEN LOWER(COALESCE(""Email"", '')) LIKE '%@student.trailblazer-academy.com' THEN 0 ELSE 1 END,
+                                   created_at ASC,
+                                   ""Id"" ASC
+                           ) AS rn
+                    FROM ""AspNetUsers""
+                    WHERE ""PhoneNumber"" IS NOT NULL
+                )
+                UPDATE ""AspNetUsers"" u
+                SET ""PhoneNumber"" = NULL
+                FROM ranked_phones r
+                WHERE u.""Id"" = r.""Id"" AND r.rn > 1;
+
+                CREATE UNIQUE INDEX IF NOT EXISTS ""IX_AspNetUsers_PhoneNumber""
+                ON ""AspNetUsers"" (""PhoneNumber"")
+                WHERE ""PhoneNumber"" IS NOT NULL;
+            ");
+            app.Logger.LogInformation("AspNetUsers filtered unique PhoneNumber index verified.");
+        }
+        catch (Exception phoneIdxEx)
+        {
+            app.Logger.LogWarning(phoneIdxEx, "AspNetUsers PhoneNumber unique index verification notice");
+        }
+
         var roleManager = services.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
         var userManager = services.GetRequiredService<UserManager<ApplicationUser>>();
 

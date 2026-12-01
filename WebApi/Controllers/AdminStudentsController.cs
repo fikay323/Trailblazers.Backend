@@ -123,26 +123,40 @@ namespace Trailblazers.Backend.WebApi.Controllers
                         catch { }
                     }
 
+                    var normalizedPhone = !string.IsNullOrWhiteSpace(phone) ? PhoneHelper.Normalize(phone) : null;
+                    if (string.IsNullOrWhiteSpace(normalizedPhone) ||
+                        await dbContext.Users.AnyAsync(u => u.PhoneNumber == normalizedPhone, cancellationToken))
+                    {
+                        normalizedPhone = null;
+                    }
+
                     var newUser = new ApplicationUser
                     {
                         UserName = cleanEmail,
                         Email = cleanEmail,
                         FullName = invite.FullName,
-                        PhoneNumber = phone,
+                        PhoneNumber = normalizedPhone,
                         EmailConfirmed = invite.IsAccepted,
                         IsActive = true,
                         CreatedAt = invite.CreatedAt
                     };
 
                     var tempPassword = Guid.NewGuid().ToString("N") + "!Aa1";
-                    var createRes = await userManager.CreateAsync(newUser, tempPassword);
-                    if (createRes.Succeeded)
+                    try
                     {
-                        await userManager.AddToRoleAsync(newUser, "Student");
-                        students.Add(newUser);
-                        studentEmails.Add(cleanEmail);
-                        logger.LogInformation("Provisioned student ApplicationUser from invitation for {Email} ({Name})",
-                            cleanEmail, invite.FullName);
+                        var createRes = await userManager.CreateAsync(newUser, tempPassword);
+                        if (createRes.Succeeded)
+                        {
+                            await userManager.AddToRoleAsync(newUser, "Student");
+                            students.Add(newUser);
+                            studentEmails.Add(cleanEmail);
+                            logger.LogInformation("Provisioned student ApplicationUser from invitation for {Email} ({Name})",
+                                cleanEmail, invite.FullName);
+                        }
+                    }
+                    catch (DbUpdateException ex)
+                    {
+                        logger.LogWarning(ex, "Skipped provisioning duplicate ApplicationUser from invitation for {Email}", cleanEmail);
                     }
                 }
             }
@@ -195,26 +209,40 @@ namespace Trailblazers.Backend.WebApi.Controllers
                     }
                     else
                     {
+                        var normalizedPhone = !string.IsNullOrWhiteSpace(phone) ? PhoneHelper.Normalize(phone) : null;
+                        if (string.IsNullOrWhiteSpace(normalizedPhone) ||
+                            await dbContext.Users.AnyAsync(u => u.PhoneNumber == normalizedPhone, cancellationToken))
+                        {
+                            normalizedPhone = null;
+                        }
+
                         var newUser = new ApplicationUser
                         {
                             UserName = subEmail,
                             Email = subEmail,
                             FullName = sub.Name,
-                            PhoneNumber = phone,
+                            PhoneNumber = normalizedPhone,
                             EmailConfirmed = false,
                             IsActive = true,
                             CreatedAt = sub.CreatedAt
                         };
 
                         var tempPassword = Guid.NewGuid().ToString("N") + "!Aa1";
-                        var createRes = await userManager.CreateAsync(newUser, tempPassword);
-                        if (createRes.Succeeded)
+                        try
                         {
-                            await userManager.AddToRoleAsync(newUser, "Student");
-                            students.Add(newUser);
-                            studentEmails.Add(subEmail);
-                            logger.LogInformation("Provisioned student ApplicationUser from registration for {Email} ({Name})",
-                                subEmail, sub.Name);
+                            var createRes = await userManager.CreateAsync(newUser, tempPassword);
+                            if (createRes.Succeeded)
+                            {
+                                await userManager.AddToRoleAsync(newUser, "Student");
+                                students.Add(newUser);
+                                studentEmails.Add(subEmail);
+                                logger.LogInformation("Provisioned student ApplicationUser from registration for {Email} ({Name})",
+                                    subEmail, sub.Name);
+                            }
+                        }
+                        catch (DbUpdateException ex)
+                        {
+                            logger.LogWarning(ex, "Skipped provisioning duplicate ApplicationUser from registration for {Email}", subEmail);
                         }
                     }
                 }

@@ -2,6 +2,7 @@ using System.Net.Mail;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Trailblazers.Backend.Core.Domain.Entities;
@@ -15,7 +16,7 @@ namespace Trailblazers.Backend.Core.Application.Submissions.Commands
     public record SubmitRegistrationCommand(
         string Name,
         string? Email,
-        string PhoneNumber,
+        string? PhoneNumber,
         string TargetExam,
         string? GuardianName = null,
         string? GuardianPhone = null,
@@ -78,9 +79,26 @@ namespace Trailblazers.Backend.Core.Application.Submissions.Commands
 
             Validate(command);
 
+            var candidatePhone = !string.IsNullOrWhiteSpace(command.PhoneNumber)
+                ? PhoneHelper.Normalize(command.PhoneNumber)
+                : null;
+            var normalizedPhone = !string.IsNullOrWhiteSpace(candidatePhone) ? candidatePhone : null;
+
+            if (!string.IsNullOrWhiteSpace(normalizedPhone))
+            {
+                var phoneAlreadyRegistered = await userManager.Users
+                    .AnyAsync(u => u.PhoneNumber == normalizedPhone, cancellationToken);
+
+                if (phoneAlreadyRegistered)
+                {
+                    throw new InvalidOperationException(
+                        "An account with this phone number is already registered. Please enter a unique student phone number, or leave it blank if providing an email address.");
+                }
+            }
+
             var metadataJson = JsonSerializer.Serialize(new
             {
-                PhoneNumber = command.PhoneNumber.Trim(),
+                PhoneNumber = normalizedPhone ?? string.Empty,
                 TargetExam = command.TargetExam.Trim(),
                 GuardianName = command.GuardianName?.Trim() ?? string.Empty,
                 GuardianPhone = command.GuardianPhone?.Trim() ?? string.Empty,
@@ -100,7 +118,7 @@ namespace Trailblazers.Backend.Core.Application.Submissions.Commands
 
             var finalEmail = !string.IsNullOrWhiteSpace(command.Email)
                 ? command.Email.Trim().ToLowerInvariant()
-                : PhoneHelper.GetSyntheticEmail(command.PhoneNumber);
+                : PhoneHelper.GetSyntheticEmail(normalizedPhone);
 
             var submission = new Submission
             {
@@ -137,8 +155,8 @@ namespace Trailblazers.Backend.Core.Application.Submissions.Commands
 
                 var adminAlertHtml = templateService.RenderAdminNewRegistrationAlertEmail(
                     studentName: submission.Name,
-                    studentEmail: PhoneHelper.IsSyntheticEmail(submission.Email) ? $"None (Phone: {command.PhoneNumber})" : submission.Email,
-                    studentPhone: command.PhoneNumber,
+                    studentEmail: PhoneHelper.IsSyntheticEmail(submission.Email) ? $"None (Phone: {normalizedPhone ?? command.PhoneNumber})" : submission.Email,
+                    studentPhone: normalizedPhone ?? "Not provided",
                     targetExam: command.TargetExam,
                     guardianName: command.GuardianName,
                     guardianPhone: command.GuardianPhone,
@@ -204,8 +222,11 @@ namespace Trailblazers.Backend.Core.Application.Submissions.Commands
             if (string.IsNullOrWhiteSpace(command.Name))
                 throw new ArgumentException("Name is required.", nameof(command.Name));
 
-            if (string.IsNullOrWhiteSpace(command.PhoneNumber))
-                throw new ArgumentException("Phone number is required.", nameof(command.PhoneNumber));
+            if (string.IsNullOrWhiteSpace(command.PhoneNumber) && string.IsNullOrWhiteSpace(command.Email))
+                throw new ArgumentException("Either a student phone number or email address is required.", nameof(command.PhoneNumber));
+
+            if (!string.IsNullOrWhiteSpace(command.PhoneNumber) && string.IsNullOrWhiteSpace(PhoneHelper.Normalize(command.PhoneNumber)))
+                throw new ArgumentException("Phone number format is invalid.", nameof(command.PhoneNumber));
 
             if (!string.IsNullOrWhiteSpace(command.Email) && !IsValidEmail(command.Email))
                 throw new ArgumentException("Email format is invalid.", nameof(command.Email));

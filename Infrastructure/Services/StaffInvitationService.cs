@@ -140,7 +140,8 @@ namespace Trailblazers.Backend.Infrastructure.Services
             string? phoneNumber = null,
             CancellationToken cancellationToken = default)
         {
-            var cleanPhone = !string.IsNullOrWhiteSpace(phoneNumber) ? PhoneHelper.Normalize(phoneNumber) : null;
+            var candidatePhone = !string.IsNullOrWhiteSpace(phoneNumber) ? PhoneHelper.Normalize(phoneNumber) : null;
+            var cleanPhone = !string.IsNullOrWhiteSpace(candidatePhone) ? candidatePhone : null;
             var cleanEmail = !string.IsNullOrWhiteSpace(email)
                 ? email.Trim().ToLowerInvariant()
                 : (cleanPhone != null ? PhoneHelper.GetSyntheticEmail(cleanPhone) : string.Empty);
@@ -155,6 +156,19 @@ namespace Trailblazers.Backend.Infrastructure.Services
 
             // Verify if user already exists with student role
             var existingUser = await userManager.FindByEmailAsync(cleanEmail);
+
+            // Enforce unique phone number before provisioning or updating user
+            if (!string.IsNullOrWhiteSpace(cleanPhone))
+            {
+                var phoneOwner = await dbContext.Users
+                    .FirstOrDefaultAsync(u => u.PhoneNumber == cleanPhone, cancellationToken);
+
+                if (phoneOwner != null && (existingUser == null || phoneOwner.Id != existingUser.Id))
+                {
+                    throw new InvalidOperationException($"A student account with phone number '{cleanPhone}' already exists.");
+                }
+            }
+
             if (existingUser != null)
             {
                 var existingRoles = await userManager.GetRolesAsync(existingUser);
@@ -167,7 +181,15 @@ namespace Trailblazers.Backend.Infrastructure.Services
                 if (!string.IsNullOrWhiteSpace(cleanPhone) && string.IsNullOrWhiteSpace(existingUser.PhoneNumber))
                 {
                     existingUser.PhoneNumber = cleanPhone;
-                    await userManager.UpdateAsync(existingUser);
+                    try
+                    {
+                        await userManager.UpdateAsync(existingUser);
+                    }
+                    catch (DbUpdateException ex) when (DbExceptionHelper.IsPhoneNumberUniqueViolation(ex))
+                    {
+                        logger.LogWarning(ex, "Duplicate phone number violation while updating student {Email} with phone {Phone}", cleanEmail, cleanPhone);
+                        throw new InvalidOperationException($"A student account with phone number '{cleanPhone}' already exists.", ex);
+                    }
                 }
             }
             else
@@ -178,14 +200,29 @@ namespace Trailblazers.Backend.Infrastructure.Services
                     UserName = cleanEmail,
                     Email = cleanEmail,
                     FullName = cleanName,
-                    PhoneNumber = cleanPhone ?? phoneNumber,
+                    PhoneNumber = cleanPhone,
                     EmailConfirmed = PhoneHelper.IsSyntheticEmail(cleanEmail),
                     IsActive = true,
                     CreatedAt = DateTimeOffset.UtcNow
                 };
 
                 var tempPassword = Guid.NewGuid().ToString("N") + "!Aa1";
-                var createResult = await userManager.CreateAsync(newUser, tempPassword);
+                IdentityResult createResult;
+                try
+                {
+                    createResult = await userManager.CreateAsync(newUser, tempPassword);
+                }
+                catch (DbUpdateException ex) when (DbExceptionHelper.IsPhoneNumberUniqueViolation(ex))
+                {
+                    logger.LogWarning(ex, "Duplicate phone number violation while provisioning student {Email} with phone {Phone}", cleanEmail, cleanPhone);
+                    throw new InvalidOperationException($"A student account with phone number '{cleanPhone}' already exists.", ex);
+                }
+                catch (DbUpdateException ex) when (DbExceptionHelper.IsUniqueConstraintViolation(ex, out _))
+                {
+                    logger.LogWarning(ex, "Unique constraint violation while provisioning student {Email}", cleanEmail);
+                    throw new InvalidOperationException("A student account with this email address or phone number already exists.", ex);
+                }
+
                 if (createResult.Succeeded)
                 {
                     await userManager.AddToRoleAsync(newUser, "Student");

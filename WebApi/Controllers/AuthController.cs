@@ -43,7 +43,25 @@ namespace Trailblazers.Backend.WebApi.Controllers
 
             if (!string.IsNullOrWhiteSpace(rawPhone))
             {
-                normalizedPhone = PhoneHelper.Normalize(rawPhone);
+                var candidatePhone = PhoneHelper.Normalize(rawPhone);
+                if (!string.IsNullOrWhiteSpace(candidatePhone))
+                {
+                    normalizedPhone = candidatePhone;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(rawEmail) && string.IsNullOrWhiteSpace(normalizedPhone))
+            {
+                return BadRequest(new { error = "Please provide a valid email address or phone number." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(normalizedPhone))
+            {
+                var phoneExists = await dbContext.Users.AnyAsync(u => u.PhoneNumber == normalizedPhone);
+                if (phoneExists)
+                {
+                    return Conflict(new { error = "An account with this phone number already exists." });
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(rawEmail))
@@ -52,16 +70,16 @@ namespace Trailblazers.Backend.WebApi.Controllers
                 var existingUser = await userManager.FindByEmailAsync(finalEmail);
                 if (existingUser != null)
                 {
-                    return BadRequest(new { error = "An account with this email address already exists." });
+                    return Conflict(new { error = "An account with this email address already exists." });
                 }
             }
             else
             {
                 finalEmail = PhoneHelper.GetSyntheticEmail(normalizedPhone);
-                var existingUser = await dbContext.Users.FirstOrDefaultAsync(u => u.Email == finalEmail || (normalizedPhone != null && u.PhoneNumber == normalizedPhone));
+                var existingUser = await dbContext.Users.FirstOrDefaultAsync(u => u.Email == finalEmail);
                 if (existingUser != null)
                 {
-                    return BadRequest(new { error = "An account with this phone number already exists." });
+                    return Conflict(new { error = "An account with this phone number already exists." });
                 }
             }
 
@@ -70,13 +88,28 @@ namespace Trailblazers.Backend.WebApi.Controllers
                 UserName = finalEmail,
                 Email = finalEmail,
                 FullName = string.IsNullOrWhiteSpace(request.FullName) ? "Student" : request.FullName.Trim(),
-                PhoneNumber = normalizedPhone ?? rawPhone,
+                PhoneNumber = normalizedPhone,
                 IsActive = true,
                 EmailConfirmed = true,
                 CreatedAt = DateTimeOffset.UtcNow
             };
 
-            var result = await userManager.CreateAsync(user, request.Password);
+            IdentityResult result;
+            try
+            {
+                result = await userManager.CreateAsync(user, request.Password);
+            }
+            catch (DbUpdateException ex) when (DbExceptionHelper.IsPhoneNumberUniqueViolation(ex))
+            {
+                logger.LogWarning(ex, "Duplicate phone number violation during registration for {Phone}", normalizedPhone);
+                return Conflict(new { error = "An account with this phone number already exists." });
+            }
+            catch (DbUpdateException ex) when (DbExceptionHelper.IsUniqueConstraintViolation(ex, out _))
+            {
+                logger.LogWarning(ex, "Unique constraint violation during registration for {Email}", finalEmail);
+                return Conflict(new { error = "An account with this email address or phone number already exists." });
+            }
+
             if (!result.Succeeded)
             {
                 var errors = string.Join("; ", result.Errors.Select(e => e.Description));
