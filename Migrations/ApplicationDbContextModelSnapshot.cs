@@ -652,9 +652,23 @@ namespace Trailblazers.Backend.Migrations
                         .HasColumnName("assigned_question_ids")
                         .HasDefaultValueSql("ARRAY[]::uuid[]");
 
+                    b.Property<int>("DurationMinutes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(120)
+                        .HasColumnName("duration_minutes");
+
                     b.Property<DateTimeOffset>("EndTime")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("end_time");
+
+                    b.Property<string>("ExamMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("FullMock")
+                        .HasColumnName("exam_mode");
 
                     b.Property<bool>("IsCompleted")
                         .HasColumnType("boolean")
@@ -663,6 +677,13 @@ namespace Trailblazers.Backend.Migrations
                     b.Property<int?>("Score")
                         .HasColumnType("integer")
                         .HasColumnName("score");
+
+                    b.PrimitiveCollection<List<string>>("SelectedSubjects")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasColumnName("selected_subjects")
+                        .HasDefaultValueSql("ARRAY[]::text[]");
 
                     b.Property<DateTimeOffset>("StartTime")
                         .HasColumnType("timestamp with time zone")
@@ -685,6 +706,9 @@ namespace Trailblazers.Backend.Migrations
                         .HasColumnName("xmin");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ExamMode")
+                        .HasDatabaseName("IX_exam_sessions_exam_mode");
 
                     b.HasIndex("StudentEmail")
                         .HasDatabaseName("IX_exam_sessions_student_email");

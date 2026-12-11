@@ -15,6 +15,7 @@ using Trailblazers.Backend.Core.Application.Features.GuardianPortal.Dtos;
 using Trailblazers.Backend.Core.Application.Features.GuardianPortal.Interfaces;
 using Trailblazers.Backend.Core.Application.Interfaces;
 using Trailblazers.Backend.Core.Domain.Entities;
+using Trailblazers.Backend.Core.Domain.Enums;
 using Trailblazers.Backend.Infrastructure.Persistence;
 
 namespace Trailblazers.Backend.Infrastructure.Services
@@ -301,9 +302,9 @@ namespace Trailblazers.Backend.Infrastructure.Services
             string studentPhone,
             CancellationToken cancellationToken)
         {
-            // Exam Results
+            // Exam Results (Separated into Main Mock Exams and Quick Tests)
             var allResults = (await sessionRepository.GetResultsByStudentEmailAsync(studentEmail, cancellationToken)).ToList();
-            var attempts = allResults
+            var allAttempts = allResults
                 .OrderByDescending(r => r.CompletedAt)
                 .Select(r =>
                 {
@@ -319,6 +320,9 @@ namespace Trailblazers.Backend.Infrastructure.Services
                     {
                         SessionId = r.SessionId,
                         TargetYear = r.Session?.TargetYear ?? 0,
+                        ExamMode = (r.Session?.ExamMode ?? ExamMode.FullMock).ToString(),
+                        DurationMinutes = r.Session?.DurationMinutes ?? 120,
+                        SelectedSubjects = r.Session?.SelectedSubjects ?? [],
                         TotalScore = r.TotalScore,
                         TotalQuestions = totalQuestions,
                         Percentage = percentage,
@@ -327,11 +331,18 @@ namespace Trailblazers.Backend.Infrastructure.Services
                     };
                 }).ToList();
 
+            var attempts = allAttempts.Where(a => !string.Equals(a.ExamMode, nameof(ExamMode.QuickTest), StringComparison.OrdinalIgnoreCase)).ToList();
+            var quickTests = allAttempts.Where(a => string.Equals(a.ExamMode, nameof(ExamMode.QuickTest), StringComparison.OrdinalIgnoreCase)).ToList();
+
             var totalExams = attempts.Count;
             var avgPercentage = totalExams > 0 ? Math.Round(attempts.Average(a => a.Percentage), 1) : 0;
             var maxPercentage = totalExams > 0 ? attempts.Max(a => a.Percentage) : 0;
             var passedCount = attempts.Count(a => a.Passed);
             var passRate = totalExams > 0 ? Math.Round((double)passedCount / totalExams * 100, 1) : 0;
+
+            var totalQuickTests = quickTests.Count;
+            var quickTestAvg = totalQuickTests > 0 ? Math.Round(quickTests.Average(a => a.Percentage), 1) : 0;
+            var quickTestMax = totalQuickTests > 0 ? quickTests.Max(a => a.Percentage) : 0;
 
             // Attendance
             int presentDays = 0;
@@ -400,6 +411,10 @@ namespace Trailblazers.Backend.Infrastructure.Services
                 HighestScorePercentage = maxPercentage,
                 PassRatePercentage = passRate,
                 RecentExams = attempts,
+                TotalQuickTestsTaken = totalQuickTests,
+                QuickTestAverageScorePercentage = quickTestAvg,
+                QuickTestHighestScorePercentage = quickTestMax,
+                QuickTests = quickTests,
                 TotalAttendanceRecorded = totalDays,
                 PresentDays = presentDays,
                 LateDays = lateDays,

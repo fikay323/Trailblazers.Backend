@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Trailblazers.Backend.Core.Application.Common.Helpers;
 using Trailblazers.Backend.Core.Application.Interfaces;
 using Trailblazers.Backend.Core.Domain.Entities;
+using Trailblazers.Backend.Core.Domain.Enums;
 using Trailblazers.Backend.Infrastructure.Persistence;
 using Trailblazers.Backend.WebApi.Authentication;
 
@@ -254,17 +255,25 @@ namespace Trailblazers.Backend.WebApi.Controllers
             {
                 var sEmail = (s.Email ?? string.Empty).Trim().ToLowerInvariant();
                 var studentResults = allResults.Where(r => r.CandidateId == sEmail).ToList();
+                var fullMockResults = studentResults.Where(r => (r.Session?.ExamMode ?? ExamMode.FullMock) == ExamMode.FullMock).ToList();
+                var quickTestResults = studentResults.Where(r => r.Session?.ExamMode == ExamMode.QuickTest).ToList();
                 var testsCount = studentResults.Count;
 
-                double avgScore = 0;
-                if (testsCount > 0)
+                static double CalcAvg(List<ExamResult> list)
                 {
-                    avgScore = Math.Round(studentResults.Average(r =>
+                    if (list.Count == 0) return 0;
+                    return Math.Round(list.Average(r =>
                     {
-                        var totalQ = r.Session?.AssignedQuestionIds?.Count ?? 50;
+                        var totalQ = (r.Session?.AssignedQuestionIds != null && r.Session.AssignedQuestionIds.Count > 0)
+                            ? r.Session.AssignedQuestionIds.Count
+                            : 50;
                         return totalQ > 0 ? (double)r.TotalScore / totalQ * 100 : 0;
                     }), 1);
                 }
+
+                double avgScore = CalcAvg(studentResults);
+                double fullMockAvg = CalcAvg(fullMockResults);
+                double quickTestAvg = CalcAvg(quickTestResults);
 
                 invitesByEmail.TryGetValue(sEmail, out var invite);
                 submissionsByEmail.TryGetValue(sEmail, out var sub);
@@ -326,6 +335,10 @@ namespace Trailblazers.Backend.WebApi.Controllers
                     ProfilePictureUrl = s.ProfilePictureUrl,
                     TotalTestsTaken = testsCount,
                     AverageScore = avgScore,
+                    FullMockTestsTaken = fullMockResults.Count,
+                    FullMockAverageScore = fullMockAvg,
+                    QuickTestsTaken = quickTestResults.Count,
+                    QuickTestAverageScore = quickTestAvg,
                     CreatedAt = s.CreatedAt
                 };
             }).OrderByDescending(s => s.CreatedAt).ToList();
@@ -392,6 +405,9 @@ namespace Trailblazers.Backend.WebApi.Controllers
                 {
                     SessionId = r.SessionId,
                     TargetYear = r.Session?.TargetYear ?? 0,
+                    ExamMode = (r.Session?.ExamMode ?? ExamMode.FullMock).ToString(),
+                    DurationMinutes = r.Session?.DurationMinutes ?? 120,
+                    SelectedSubjects = r.Session?.SelectedSubjects ?? [],
                     TotalScore = r.TotalScore,
                     TotalQuestions = totalQuestions,
                     Percentage = percentage,
@@ -400,13 +416,122 @@ namespace Trailblazers.Backend.WebApi.Controllers
                 };
             }).ToList();
 
+            var fullMockAttempts = attempts.Where(a => !string.Equals(a.ExamMode, nameof(ExamMode.QuickTest), StringComparison.OrdinalIgnoreCase)).ToList();
+            var quickTestAttempts = attempts.Where(a => string.Equals(a.ExamMode, nameof(ExamMode.QuickTest), StringComparison.OrdinalIgnoreCase)).ToList();
+
             return Ok(new
             {
                 StudentEmail = normalizedEmail,
                 TotalTestsTaken = attempts.Count,
                 AveragePercentage = attempts.Count > 0 ? Math.Round(attempts.Average(a => a.Percentage), 1) : 0,
                 HighestPercentage = attempts.Count > 0 ? attempts.Max(a => a.Percentage) : 0,
+                FullMockTestsTaken = fullMockAttempts.Count,
+                FullMockAveragePercentage = fullMockAttempts.Count > 0 ? Math.Round(fullMockAttempts.Average(a => a.Percentage), 1) : 0,
+                FullMockHighestPercentage = fullMockAttempts.Count > 0 ? fullMockAttempts.Max(a => a.Percentage) : 0,
+                QuickTestsTaken = quickTestAttempts.Count,
+                QuickTestAveragePercentage = quickTestAttempts.Count > 0 ? Math.Round(quickTestAttempts.Average(a => a.Percentage), 1) : 0,
+                QuickTestHighestPercentage = quickTestAttempts.Count > 0 ? quickTestAttempts.Max(a => a.Percentage) : 0,
                 Attempts = attempts
+            });
+        }
+
+        [HttpGet("exam-results")]
+        public async Task<IActionResult> GetAllExamResults(
+            [FromQuery] string? mode = "All",
+            [FromQuery] string? search = null,
+            [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 20,
+            CancellationToken cancellationToken = default)
+        {
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 5, 100);
+
+            var allResults = (await sessionRepository.GetAllResultsAsync(cancellationToken)).ToList();
+
+            var usersByEmail = await dbContext.Users
+                .AsNoTracking()
+                .Where(u => u.Email != null)
+                .ToDictionaryAsync(
+                    u => u.Email!.Trim().ToLowerInvariant(),
+                    u => new { u.FullName, u.PhoneNumber },
+                    cancellationToken);
+
+            var mapped = allResults.Select(r =>
+            {
+                var emailKey = (r.CandidateId ?? string.Empty).Trim().ToLowerInvariant();
+                usersByEmail.TryGetValue(emailKey, out var userInfo);
+
+                var totalQuestions = (r.Session?.AssignedQuestionIds != null && r.Session.AssignedQuestionIds.Count > 0)
+                    ? r.Session.AssignedQuestionIds.Count
+                    : (r.Session?.Answers?.Count ?? 0);
+
+                var percentage = totalQuestions > 0
+                    ? Math.Round((double)r.TotalScore / totalQuestions * 100, 1)
+                    : 0;
+
+                var examMode = r.Session?.ExamMode ?? ExamMode.FullMock;
+
+                return new AdminExamResultListItemDto
+                {
+                    SessionId = r.SessionId,
+                    StudentName = userInfo?.FullName ?? emailKey,
+                    StudentEmail = emailKey,
+                    StudentPhoneNumber = userInfo?.PhoneNumber,
+                    IsPhoneAccount = PhoneHelper.IsSyntheticEmail(emailKey),
+                    ExamMode = examMode.ToString(),
+                    DurationMinutes = r.Session?.DurationMinutes ?? 120,
+                    TargetYear = r.Session?.TargetYear ?? 0,
+                    SelectedSubjects = r.Session?.SelectedSubjects ?? [],
+                    TotalScore = r.TotalScore,
+                    TotalQuestions = totalQuestions,
+                    Percentage = percentage,
+                    CompletedAt = r.CompletedAt
+                };
+            }).ToList();
+
+            var fullMockCount = mapped.Count(x => !string.Equals(x.ExamMode, nameof(ExamMode.QuickTest), StringComparison.OrdinalIgnoreCase));
+            var quickTestCount = mapped.Count(x => string.Equals(x.ExamMode, nameof(ExamMode.QuickTest), StringComparison.OrdinalIgnoreCase));
+            var fullMockAvg = fullMockCount > 0
+                ? Math.Round(mapped.Where(x => !string.Equals(x.ExamMode, nameof(ExamMode.QuickTest), StringComparison.OrdinalIgnoreCase)).Average(x => x.Percentage), 1)
+                : 0;
+            var quickTestAvg = quickTestCount > 0
+                ? Math.Round(mapped.Where(x => string.Equals(x.ExamMode, nameof(ExamMode.QuickTest), StringComparison.OrdinalIgnoreCase)).Average(x => x.Percentage), 1)
+                : 0;
+
+            IEnumerable<AdminExamResultListItemDto> filtered = mapped;
+
+            if (!string.IsNullOrWhiteSpace(mode) && !string.Equals(mode, "All", StringComparison.OrdinalIgnoreCase))
+            {
+                filtered = filtered.Where(x => string.Equals(x.ExamMode, mode.Trim(), StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var q = search.Trim().ToLowerInvariant();
+                filtered = filtered.Where(x =>
+                    x.StudentName.ToLowerInvariant().Contains(q) ||
+                    x.StudentEmail.ToLowerInvariant().Contains(q) ||
+                    (x.StudentPhoneNumber != null && x.StudentPhoneNumber.ToLowerInvariant().Contains(q)) ||
+                    x.SelectedSubjects.Any(s => s.ToLowerInvariant().Contains(q)));
+            }
+
+            var filteredList = filtered.ToList();
+            var totalCount = filteredList.Count;
+            var pagedItems = filteredList
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToList();
+
+            return Ok(new AdminExamResultsResponseDto
+            {
+                TotalCount = totalCount,
+                Page = page,
+                PageSize = pageSize,
+                FullMockCount = fullMockCount,
+                QuickTestCount = quickTestCount,
+                FullMockAveragePercentage = fullMockAvg,
+                QuickTestAveragePercentage = quickTestAvg,
+                Items = pagedItems
             });
         }
 
@@ -572,7 +697,40 @@ namespace Trailblazers.Backend.WebApi.Controllers
         public string? ProfilePictureUrl { get; set; }
         public int TotalTestsTaken { get; set; }
         public double AverageScore { get; set; }
+        public int FullMockTestsTaken { get; set; }
+        public double FullMockAverageScore { get; set; }
+        public int QuickTestsTaken { get; set; }
+        public double QuickTestAverageScore { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
+    }
+
+    public class AdminExamResultListItemDto
+    {
+        public Guid SessionId { get; set; }
+        public string StudentName { get; set; } = string.Empty;
+        public string StudentEmail { get; set; } = string.Empty;
+        public string? StudentPhoneNumber { get; set; }
+        public bool IsPhoneAccount { get; set; }
+        public string ExamMode { get; set; } = "FullMock";
+        public int DurationMinutes { get; set; } = 120;
+        public int TargetYear { get; set; }
+        public List<string> SelectedSubjects { get; set; } = [];
+        public int TotalScore { get; set; }
+        public int TotalQuestions { get; set; }
+        public double Percentage { get; set; }
+        public DateTimeOffset CompletedAt { get; set; }
+    }
+
+    public class AdminExamResultsResponseDto
+    {
+        public int TotalCount { get; set; }
+        public int Page { get; set; }
+        public int PageSize { get; set; }
+        public int FullMockCount { get; set; }
+        public int QuickTestCount { get; set; }
+        public double FullMockAveragePercentage { get; set; }
+        public double QuickTestAveragePercentage { get; set; }
+        public List<AdminExamResultListItemDto> Items { get; set; } = [];
     }
 
     public class UpdateStudentStatusRequestDto

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Trailblazers.Backend.Core.Application.Interfaces;
 using Trailblazers.Backend.Core.Domain.Entities;
+using Trailblazers.Backend.Core.Domain.Enums;
 using Trailblazers.Backend.Infrastructure.Persistence;
 
 namespace Trailblazers.Backend.WebApi.Controllers
@@ -49,6 +50,9 @@ namespace Trailblazers.Backend.WebApi.Controllers
                 {
                     SessionId = r.SessionId,
                     TargetYear = r.Session?.TargetYear ?? 0,
+                    ExamMode = (r.Session?.ExamMode ?? ExamMode.FullMock).ToString(),
+                    DurationMinutes = r.Session?.DurationMinutes ?? 120,
+                    SelectedSubjects = r.Session?.SelectedSubjects ?? [],
                     TotalScore = r.TotalScore,
                     TotalQuestions = totalQuestions,
                     Percentage = percentage,
@@ -65,12 +69,19 @@ namespace Trailblazers.Backend.WebApi.Controllers
                 ? attempts.Max(a => a.Percentage)
                 : 0;
 
+            var fullMockAttempts = attempts.Where(a => !string.Equals(a.ExamMode, nameof(ExamMode.QuickTest), StringComparison.OrdinalIgnoreCase)).ToList();
+            var quickTestAttempts = attempts.Where(a => string.Equals(a.ExamMode, nameof(ExamMode.QuickTest), StringComparison.OrdinalIgnoreCase)).ToList();
+
             return Ok(new StudentHistoryResponseDto
             {
                 StudentEmail = userEmail,
                 TotalTestsTaken = totalTests,
                 AveragePercentage = averageScore,
                 HighestPercentage = highestScore,
+                FullMockTestsTaken = fullMockAttempts.Count,
+                FullMockAveragePercentage = fullMockAttempts.Count > 0 ? Math.Round(fullMockAttempts.Average(a => a.Percentage), 1) : 0,
+                QuickTestsTaken = quickTestAttempts.Count,
+                QuickTestAveragePercentage = quickTestAttempts.Count > 0 ? Math.Round(quickTestAttempts.Average(a => a.Percentage), 1) : 0,
                 Attempts = attempts
             });
         }
@@ -341,6 +352,10 @@ namespace Trailblazers.Backend.WebApi.Controllers
         public int TotalTestsTaken { get; set; }
         public double AveragePercentage { get; set; }
         public double HighestPercentage { get; set; }
+        public int FullMockTestsTaken { get; set; }
+        public double FullMockAveragePercentage { get; set; }
+        public int QuickTestsTaken { get; set; }
+        public double QuickTestAveragePercentage { get; set; }
         public List<StudentExamAttemptDto> Attempts { get; set; } = [];
     }
 
@@ -348,6 +363,9 @@ namespace Trailblazers.Backend.WebApi.Controllers
     {
         public Guid SessionId { get; set; }
         public int TargetYear { get; set; }
+        public string ExamMode { get; set; } = "FullMock";
+        public int DurationMinutes { get; set; } = 120;
+        public List<string> SelectedSubjects { get; set; } = [];
         public int TotalScore { get; set; }
         public int TotalQuestions { get; set; }
         public double Percentage { get; set; }

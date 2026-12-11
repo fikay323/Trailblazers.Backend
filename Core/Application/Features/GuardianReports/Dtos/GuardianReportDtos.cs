@@ -20,12 +20,18 @@ namespace Trailblazers.Backend.Core.Application.Features.GuardianReports.Dtos
         public int AttendancePresentDays { get; set; }
         public int AttendanceLateDays { get; set; }
         public List<GuardianReportAttemptDto> Attempts { get; set; } = [];
+        public int QuickTestsTaken { get; set; }
+        public double QuickTestAveragePercentage { get; set; }
+        public List<GuardianReportAttemptDto> QuickTestAttempts { get; set; } = [];
     }
 
     public class GuardianReportAttemptDto
     {
         public Guid SessionId { get; set; }
         public int TargetYear { get; set; }
+        public string ExamMode { get; set; } = "FullMock";
+        public int DurationMinutes { get; set; } = 120;
+        public List<string> SelectedSubjects { get; set; } = [];
         public int TotalScore { get; set; }
         public int TotalQuestions { get; set; }
         public double Percentage { get; set; }

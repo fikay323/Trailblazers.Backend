@@ -56,6 +56,83 @@ namespace Trailblazers.Backend.Infrastructure.Persistence.Repositories
             return finalQuestions;
         }
 
+        public async Task<IEnumerable<ExamQuestion>> GetRandomQuickTestQuestionsAsync(
+            IEnumerable<string> subjects,
+            int totalQuestions,
+            CancellationToken cancellationToken = default)
+        {
+            var subjectsEnumList = new List<ExamSubject>();
+            foreach (var s in subjects)
+            {
+                var parsedSubject = ExamSubjectExtensions.ToExamSubject(s);
+                if (parsedSubject.HasValue && !subjectsEnumList.Contains(parsedSubject.Value))
+                {
+                    subjectsEnumList.Add(parsedSubject.Value);
+                }
+            }
+
+            if (subjectsEnumList.Count == 0 || totalQuestions <= 0)
+            {
+                return [];
+            }
+
+            // Shuffle subject order before distributing remainders so no single subject is always favored
+            var orderedSubjects = subjectsEnumList.OrderBy(_ => Random.Shared.Next()).ToList();
+            var baseCount = totalQuestions / orderedSubjects.Count;
+            var remainder = totalQuestions % orderedSubjects.Count;
+
+            var selectedQuestions = new List<ExamQuestion>();
+            var selectedIds = new HashSet<Guid>();
+
+            for (int i = 0; i < orderedSubjects.Count; i++)
+            {
+                var subject = orderedSubjects[i];
+                var quota = baseCount + (i < remainder ? 1 : 0);
+                if (quota <= 0) continue;
+
+                // Sample random questions across ALL available years for this subject
+                var batch = await context.ExamQuestions
+                    .AsNoTracking()
+                    .Where(q => q.Subject == subject)
+                    .OrderBy(_ => EF.Functions.Random())
+                    .Take(quota)
+                    .ToListAsync(cancellationToken);
+
+                foreach (var q in batch)
+                {
+                    if (selectedIds.Add(q.Id))
+                    {
+                        selectedQuestions.Add(q);
+                    }
+                }
+            }
+
+            // Backfill if any selected subject had fewer questions than its quota
+            if (selectedQuestions.Count < totalQuestions)
+            {
+                var deficit = totalQuestions - selectedQuestions.Count;
+                var existingIdsList = selectedIds.ToList();
+
+                var backfill = await context.ExamQuestions
+                    .AsNoTracking()
+                    .Where(q => orderedSubjects.Contains(q.Subject) && !existingIdsList.Contains(q.Id))
+                    .OrderBy(_ => EF.Functions.Random())
+                    .Take(deficit)
+                    .ToListAsync(cancellationToken);
+
+                foreach (var q in backfill)
+                {
+                    if (selectedIds.Add(q.Id))
+                    {
+                        selectedQuestions.Add(q);
+                    }
+                }
+            }
+
+            // Shuffle all selected questions so subjects are mixed randomly throughout the quick test
+            return selectedQuestions.OrderBy(_ => Random.Shared.Next()).ToList();
+        }
+
         public async Task<IEnumerable<ExamQuestion>> GetByIdsAsync(IEnumerable<Guid> ids)
         {
             return await context.ExamQuestions

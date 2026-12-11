@@ -303,6 +303,12 @@ using (var scope = app.Services.CreateScope())
                 CREATE INDEX IF NOT EXISTS ""IX_blog_posts_IsPublished"" ON blog_posts (""IsPublished"");
                 CREATE INDEX IF NOT EXISTS ""IX_blog_posts_Category"" ON blog_posts (""Category"");
                 CREATE INDEX IF NOT EXISTS ""IX_blog_posts_CreatedAt"" ON blog_posts (""CreatedAt"");
+
+                -- 5. Ensure exam_sessions Quick Test columns exist
+                ALTER TABLE IF EXISTS exam_sessions ADD COLUMN IF NOT EXISTS exam_mode character varying(32) NOT NULL DEFAULT 'FullMock';
+                ALTER TABLE IF EXISTS exam_sessions ADD COLUMN IF NOT EXISTS duration_minutes integer NOT NULL DEFAULT 120;
+                ALTER TABLE IF EXISTS exam_sessions ADD COLUMN IF NOT EXISTS selected_subjects text[] NOT NULL DEFAULT ARRAY[]::text[];
+                CREATE INDEX IF NOT EXISTS ""IX_exam_sessions_exam_mode"" ON exam_sessions (exam_mode);
             ");
             app.Logger.LogInformation("Idempotent schema safety patch executed successfully.");
         }

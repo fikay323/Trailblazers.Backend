@@ -33,12 +33,18 @@ namespace Trailblazers.Backend.Core.Application.Features.GuardianPortal.Dtos
         public string GuardianPhone { get; set; } = string.Empty;
         public string GuardianEmail { get; set; } = string.Empty;
 
-        // Academic Summary
+        // Academic Summary (Main Mock Exams)
         public int TotalExamsTaken { get; set; }
         public double AverageScorePercentage { get; set; }
         public double HighestScorePercentage { get; set; }
         public double PassRatePercentage { get; set; }
         public List<GuardianWardExamDto> RecentExams { get; set; } = [];
+
+        // Quick Tests Summary (Separate Section)
+        public int TotalQuickTestsTaken { get; set; }
+        public double QuickTestAverageScorePercentage { get; set; }
+        public double QuickTestHighestScorePercentage { get; set; }
+        public List<GuardianWardExamDto> QuickTests { get; set; } = [];
 
         // Physical Attendance Summary
         public int TotalAttendanceRecorded { get; set; }
@@ -55,6 +61,9 @@ namespace Trailblazers.Backend.Core.Application.Features.GuardianPortal.Dtos
     {
         public Guid SessionId { get; set; }
         public int TargetYear { get; set; }
+        public string ExamMode { get; set; } = "FullMock";
+        public int DurationMinutes { get; set; } = 120;
+        public List<string> SelectedSubjects { get; set; } = [];
         public int TotalScore { get; set; }
         public int TotalQuestions { get; set; }
         public double Percentage { get; set; }

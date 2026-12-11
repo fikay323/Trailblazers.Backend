@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Trailblazers.Backend.Core.Domain.Entities;
+using Trailblazers.Backend.Core.Domain.Enums;
 
 namespace Trailblazers.Backend.Infrastructure.Persistence.Configurations
 {
@@ -29,6 +30,24 @@ namespace Trailblazers.Backend.Infrastructure.Persistence.Configurations
             builder.Property(s => s.TargetYear)
                 .IsRequired()
                 .HasColumnName("target_year");
+
+            builder.Property(s => s.ExamMode)
+                .IsRequired()
+                .HasConversion<string>()
+                .HasMaxLength(32)
+                .HasDefaultValue(ExamMode.FullMock)
+                .HasColumnName("exam_mode");
+
+            builder.Property(s => s.DurationMinutes)
+                .IsRequired()
+                .HasDefaultValue(120)
+                .HasColumnName("duration_minutes");
+
+            builder.Property(s => s.SelectedSubjects)
+                .IsRequired()
+                .HasColumnName("selected_subjects")
+                .HasColumnType("text[]")
+                .HasDefaultValueSql("ARRAY[]::text[]");
 
             builder.Property(s => s.StartTime)
                 .IsRequired()
@@ -68,9 +87,12 @@ namespace Trailblazers.Backend.Infrastructure.Persistence.Configurations
                     .HasColumnName("selected_option");
             });
 
-            // Index on StudentEmail for fast lookups
+            // Index on StudentEmail and ExamMode for fast lookups
             builder.HasIndex(s => s.StudentEmail)
                 .HasDatabaseName("IX_exam_sessions_student_email");
+
+            builder.HasIndex(s => s.ExamMode)
+                .HasDatabaseName("IX_exam_sessions_exam_mode");
         }
     }
 }

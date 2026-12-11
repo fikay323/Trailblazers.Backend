@@ -11,6 +11,7 @@ using Trailblazers.Backend.Core.Application.Common.Commands;
 using Trailblazers.Backend.Core.Application.Features.GuardianReports.Dtos;
 using Trailblazers.Backend.Core.Application.Interfaces;
 using Trailblazers.Backend.Core.Domain.Entities;
+using Trailblazers.Backend.Core.Domain.Enums;
 using Trailblazers.Backend.Infrastructure.Persistence;
 
 using Microsoft.AspNetCore.Http;
@@ -106,7 +107,7 @@ namespace Trailblazers.Backend.Infrastructure.Services
                 .OrderByDescending(r => r.CompletedAt)
                 .ToList();
 
-            var attempts = filteredResults.Select(r =>
+            var allAttempts = filteredResults.Select(r =>
             {
                 var totalQuestions = (r.Session?.AssignedQuestionIds != null && r.Session.AssignedQuestionIds.Count > 0)
                     ? r.Session.AssignedQuestionIds.Count
@@ -120,12 +121,18 @@ namespace Trailblazers.Backend.Infrastructure.Services
                 {
                     SessionId = r.SessionId,
                     TargetYear = r.Session?.TargetYear ?? 0,
+                    ExamMode = (r.Session?.ExamMode ?? ExamMode.FullMock).ToString(),
+                    DurationMinutes = r.Session?.DurationMinutes ?? 120,
+                    SelectedSubjects = r.Session?.SelectedSubjects ?? [],
                     TotalScore = r.TotalScore,
                     TotalQuestions = totalQuestions,
                     Percentage = percentage,
                     CompletedAt = r.CompletedAt
                 };
             }).ToList();
+
+            var attempts = allAttempts.Where(a => !string.Equals(a.ExamMode, nameof(ExamMode.QuickTest), StringComparison.OrdinalIgnoreCase)).ToList();
+            var quickTestAttempts = allAttempts.Where(a => string.Equals(a.ExamMode, nameof(ExamMode.QuickTest), StringComparison.OrdinalIgnoreCase)).ToList();
 
             var totalTests = attempts.Count;
             var averageScore = totalTests > 0
@@ -137,6 +144,11 @@ namespace Trailblazers.Backend.Infrastructure.Services
             var passedCount = attempts.Count(a => a.Percentage >= 50.0);
             var passRate = totalTests > 0
                 ? Math.Round((double)passedCount / totalTests * 100, 1)
+                : 0;
+
+            var quickTestsTaken = quickTestAttempts.Count;
+            var quickTestAvg = quickTestsTaken > 0
+                ? Math.Round(quickTestAttempts.Average(a => a.Percentage), 1)
                 : 0;
 
             // Attendance in timeframe
@@ -172,7 +184,10 @@ namespace Trailblazers.Backend.Infrastructure.Services
                 PassRatePercentage = passRate,
                 AttendancePresentDays = attendancePresent,
                 AttendanceLateDays = attendanceLate,
-                Attempts = attempts
+                Attempts = attempts,
+                QuickTestsTaken = quickTestsTaken,
+                QuickTestAveragePercentage = quickTestAvg,
+                QuickTestAttempts = quickTestAttempts
             };
         }
 
