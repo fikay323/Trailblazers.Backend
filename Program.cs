@@ -304,17 +304,29 @@ using (var scope = app.Services.CreateScope())
                 CREATE INDEX IF NOT EXISTS ""IX_blog_posts_Category"" ON blog_posts (""Category"");
                 CREATE INDEX IF NOT EXISTS ""IX_blog_posts_CreatedAt"" ON blog_posts (""CreatedAt"");
 
-                -- 5. Ensure exam_sessions Quick Test columns exist
-                ALTER TABLE IF EXISTS exam_sessions ADD COLUMN IF NOT EXISTS exam_mode character varying(32) NOT NULL DEFAULT 'FullMock';
-                ALTER TABLE IF EXISTS exam_sessions ADD COLUMN IF NOT EXISTS duration_minutes integer NOT NULL DEFAULT 120;
-                ALTER TABLE IF EXISTS exam_sessions ADD COLUMN IF NOT EXISTS selected_subjects text[] NOT NULL DEFAULT ARRAY[]::text[];
-                CREATE INDEX IF NOT EXISTS ""IX_exam_sessions_exam_mode"" ON exam_sessions (exam_mode);
+                -- 5. exam_sessions Quick Test columns handled in dedicated fail-safe block below
             ");
             app.Logger.LogInformation("Idempotent schema safety patch executed successfully.");
         }
         catch (Exception patchEx)
         {
             app.Logger.LogWarning(patchEx, "Schema safety patch warning (non-fatal)");
+        }
+
+        // Dedicated fail-safe for exam_sessions Quick Test columns
+        try
+        {
+            context.Database.ExecuteSqlRaw(@"
+                ALTER TABLE IF EXISTS exam_sessions ADD COLUMN IF NOT EXISTS exam_mode character varying(32) NOT NULL DEFAULT 'FullMock';
+                ALTER TABLE IF EXISTS exam_sessions ADD COLUMN IF NOT EXISTS duration_minutes integer NOT NULL DEFAULT 120;
+                ALTER TABLE IF EXISTS exam_sessions ADD COLUMN IF NOT EXISTS selected_subjects text[] NOT NULL DEFAULT ARRAY[]::text[];
+                CREATE INDEX IF NOT EXISTS ""IX_exam_sessions_exam_mode"" ON exam_sessions (exam_mode);
+            ");
+            app.Logger.LogInformation("exam_sessions Quick Test safety columns verified.");
+        }
+        catch (Exception examColEx)
+        {
+            app.Logger.LogWarning(examColEx, "exam_sessions Quick Test columns verification notice");
         }
 
         // Dedicated fail-safe for AspNetUsers profile picture columns before any UserManager query

@@ -93,7 +93,7 @@ namespace Trailblazers.Backend.WebApi.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { error = "Failed to initialize quick test session.", details = ex.Message });
+                return StatusCode(500, new { error = "Failed to initialize quick test session.", details = ex.InnerException?.Message ?? ex.Message });
             }
         }
 
